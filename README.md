@@ -154,4 +154,3 @@ online_retail_II.csv (raw data)
 
 Monetary  = SUM(Quantity × Price)   -- multiplication, not a simple sum
 
-## *Date Table & Modeling:* Built a standalone Date Table linked to the fact dataset to power time-based analytical metrics and dashboard slicers.
