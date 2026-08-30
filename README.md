@@ -130,7 +130,7 @@ revenue needle.
 
 ---
 
-## 7) Technical Pipeline (SQL Server Only)
+## 7) Technical (SQL Server Only)
 
 
 online_retail_II.csv (raw data)
@@ -149,8 +149,7 @@ online_retail_II.csv (raw data)
 ┌────────────────────────────────────┐
 │   Power BI                            │
 │   Direct connection to dbo.RFM_Final    │
-│   Interactive dashboard + Scheduled     │
-│   Refresh                                │
+│   Interactive dashboard                              │
 └────────────────────────────────────┘
 
 Monetary  = SUM(Quantity × Price)   -- multiplication, not a simple sum
