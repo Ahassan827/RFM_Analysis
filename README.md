@@ -15,8 +15,8 @@ pipeline.
 ## 1) Business Questions
 
 1. *Who are our actually most valuable customers?* (not just the ones who historically spent the most, but the ones still coming back and buying consistently)
-2. *How much of our revenue depends on a small number of customers?* (Concentration Risk)
-3. *Which once-important customers have started to drift away?* (so we can intervene before losing them for good)
+2. *How much of our revenue depends on a small number of customers?* 
+3. *Which once-important customers have started to drift away?* 
 4. *Which customers are consuming marketing budget without a return that justifies it?*
 5. *Do new customers turn into repeat customers, or do they buy once and disappear?*
 
