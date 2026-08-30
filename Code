@@ -1,0 +1,133 @@
+-- ==========================================
+-- 1. STAGING & DATA CLEANING
+-- ==========================================
+
+-- إنشاء جدول مؤقت للبدء في التنظيف
+IF OBJECT_ID('tempdb..#Stg_Cleaning') IS NOT NULL 
+    DROP TABLE #Stg_Cleaning;
+
+SELECT *
+INTO #Stg_Cleaning
+FROM dbo.online_retail_II;
+
+-- دمج وتنسيق عمليات الفلترة والتنظيف في خطوة واحدة (أسرع وأسهل للقراءة)
+DELETE FROM #Stg_Cleaning
+WHERE Customer_ID IS NULL
+   OR Invoice LIKE 'c%'
+   OR StockCode IN ('POST', 'DOT', 'M', 'D', 'ADJUST', 'BANK CHARGES', 'PADS', 'ADJUST2', 'C2')
+   OR StockCode LIKE 'Test%';
+
+-- حذف الفواتير التي تحتوي على أسعار مجانية/صفرية بالكامل
+DELETE FROM #Stg_Cleaning
+WHERE Invoice IN (
+    SELECT Invoice FROM #Stg_Cleaning
+    GROUP BY Invoice
+    HAVING MAX(price) = 0
+);
+
+-- حذف البيانات المكررة (Duplicate Records)
+WITH DuplicatesCTE AS (
+    SELECT 
+        *,
+        ROW_NUMBER() OVER (
+            PARTITION BY Invoice, StockCode, Quantity, InvoiceDate, Price, Customer_ID, Country, Description 
+            ORDER BY InvoiceDate DESC
+        ) AS rn
+    FROM #Stg_Cleaning
+)
+DELETE FROM DuplicatesCTE 
+WHERE rn > 1;
+
+-- ==========================================
+-- 2. FINAL CLEAN TABLE & INDEXING
+-- ==========================================
+
+-- إنشاء الجدول النهائي النظيف
+IF OBJECT_ID('dbo.Clean_Data', 'U') IS NOT NULL 
+    DROP TABLE dbo.Clean_Data;
+
+SELECT *
+INTO Clean_Data
+FROM #Stg_Cleaning;
+
+-- إضافة الفهارس على الجدول النهائي فقط لتحسين أداء الاستعلامات والـ Views
+CREATE INDEX ix_CleanData_Customer ON Clean_Data(Customer_ID);
+CREATE INDEX ix_CleanData_Invoice ON Clean_Data(Invoice);
+
+-- ==========================================
+-- 3. RFM ANALYTICS VIEWS
+-- ==========================================
+GO
+
+-- View 1: حساب المتغيرات الأساسية للـ RFM
+CREATE OR ALTER VIEW dbo.RFM_Raw AS
+WITH MaxDateCTE AS (
+    SELECT DATEADD(DAY, 1, MAX(InvoiceDate)) AS MaxDate 
+    FROM Clean_Data
+)
+SELECT 
+    c.Customer_ID,
+    DATEDIFF(DAY, MAX(c.InvoiceDate), m.MaxDate) AS Recency,
+    COUNT(DISTINCT c.Invoice) AS Frequency,
+    ROUND(SUM(c.Quantity * c.Price), 2) AS Monetary
+FROM Clean_Data c
+CROSS JOIN MaxDateCTE m
+GROUP BY c.Customer_ID, m.MaxDate;
+GO
+
+-- View 2: حساب النقاط (Scores 1-5)
+CREATE OR ALTER VIEW dbo.RFM_Scores AS 
+SELECT 
+    Customer_ID,
+    Recency,
+    Frequency,
+    Monetary,
+    NTILE(5) OVER (ORDER BY Recency DESC, Customer_ID ASC) AS R_Score,
+    NTILE(5) OVER (ORDER BY Frequency ASC, Customer_ID ASC) AS F_Score,
+    NTILE(5) OVER (ORDER BY Monetary ASC, Customer_ID ASC) AS M_Score
+FROM dbo.RFM_Raw;
+GO
+
+-- View 3: تقسيم العملاء بناءً على الـ Scores
+CREATE OR ALTER VIEW dbo.RFM_Final AS
+SELECT 
+    Customer_ID,
+    Recency,
+    Frequency,
+    Monetary,
+    R_Score,
+    F_Score,
+    M_Score,
+    ROUND((F_Score + M_Score) / 2.0, 0) AS FM_Score,
+    CONCAT(R_Score, F_Score, M_Score) AS RFM_Code,
+    (R_Score + F_Score + M_Score) AS RFM_Total,
+    CASE 
+        WHEN R_Score >= 4 AND ROUND((F_Score + M_Score) / 2.0, 0) >= 4 THEN 'Champions'
+        WHEN R_Score >= 4 AND ROUND((F_Score + M_Score) / 2.0, 0) = 3  THEN 'Loyal Customers'
+        WHEN R_Score >= 4 AND ROUND((F_Score + M_Score) / 2.0, 0) <= 2 THEN 'New / Promising'
+        WHEN R_Score = 3  AND ROUND((F_Score + M_Score) / 2.0, 0) >= 4 THEN 'Loyal Customers'
+        WHEN R_Score = 3  AND ROUND((F_Score + M_Score) / 2.0, 0) = 3  THEN 'Need Attention'
+        WHEN R_Score = 3  AND ROUND((F_Score + M_Score) / 2.0, 0) <= 2 THEN 'About to Sleep'
+        WHEN R_Score <= 2 AND ROUND((F_Score + M_Score) / 2.0, 0) >= 4 THEN 'Cannot Lose Them'
+        WHEN R_Score <= 2 AND ROUND((F_Score + M_Score) / 2.0, 0) = 3  THEN 'At Risk'
+        ELSE 'Lost'
+    END AS Segment
+FROM dbo.RFM_Scores;
+GO
+
+-- ==========================================
+-- 4. FINAL SEGMENTATION REPORT
+-- ==========================================
+
+SELECT
+    Segment,
+    COUNT(*) AS CustomerCount,
+    CAST(COUNT(*) * 100.0 / SUM(COUNT(*)) OVER () AS DECIMAL(5,2)) AS PctCustomers,
+    ROUND(SUM(Monetary), 2) AS TotalRevenue,
+    CAST(SUM(Monetary) * 100.0 / SUM(SUM(Monetary)) OVER () AS DECIMAL(5,2)) AS PctRevenue,
+    AVG(Recency) AS AvgRecencyDays,
+    ROUND(AVG(Frequency * 1.0), 2) AS AvgFrequency,
+    ROUND(AVG(Monetary), 2) AS AvgMonetary
+FROM dbo.RFM_Final
+GROUP BY Segment
+ORDER BY TotalRevenue DESC;
